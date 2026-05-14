@@ -1,0 +1,16 @@
+# V2 training requirements
+# Install with:  pip install -r requirements.txt
+#
+# Tested on Python 3.11 / 3.13 with NVIDIA CUDA 11.8 - 13.0.
+
+# Core deep-learning stack
+torch>=2.0,<3.0          # CUDA-enabled build recommended
+numpy>=1.24,<3.0
+
+# Quantum simulation + decoding baselines
+stim>=1.13               # Stim quantum simulator (Sycamore circuit DEMs)
+pymatching>=2.2          # Sparse-Blossom MWPM, used as baseline
+
+# Utilities
+pyyaml>=6.0              # properties.yml parsing per data folder
+tqdm>=4.65               # progress bars
