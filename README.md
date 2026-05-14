@@ -37,31 +37,25 @@ teacher gives the distillation step real signal.
 
 ---
 
-## Folder structure
+## Folder Structure
 
 ```
-big_teacher_training/
+.
 ├── README.md                              ← this file
-├── REPORT.md                              ← detailed plan, gates, expected results
 ├── requirements.txt
-├── code/                                  ← copied from v2_release/code/
-│   ├── train_unconditioned.py             (model defs)
-│   ├── pretrain_finetune_multifolder.py   (training entry)
-│   ├── multi_folder_data.py
-│   ├── reproduce_baselines.py
-│   ├── export_qat_int4.py
-│   ├── load_deploy_int4.py
-│   ├── aggregate_quant_results.py
-│   ├── simulate_pretrain_data.py
-│   ├── quantize_eval.py
+├── src/                                   ← Python source code
+│   ├── train_unconditioned.py             (model definitions)
+│   ├── pretrain_finetune_multifolder.py   (training entry point)
+│   ├── multi_folder_data.py               (dataset loader)
+│   ├── reproduce_baselines.py             (baseline comparison)
+│   ├── export_qat_int4.py                 (INT4 deployment export)
+│   ├── load_deploy_int4.py                (INT4 inference)
+│   ├── simulate_pretrain_data.py          (synthetic data generation)
 │   ├── profile_rsd.py
+│   ├── quantize_eval.py
+│   ├── aggregate_quant_results.py
 │   └── v2_hardware_estimate.py
-├── launcher/
-│   ├── 01_queue_big_teacher_pipeline.sh   ← STEP 1: train BigTeacher (FP32, 129k)
-│   └── 02_queue_v2_bigdistill_pipeline.sh ← STEP 2: distill into V2 (INT4, 21k)
-├── reference/v1_teacher/
-│   └── best_finetune.pt                   (V1 teacher; not used here, kept for reference)
-├── data/                                  ← Sycamore dataset (populated via symlink or copy)
+├── data/                                  ← Sycamore dataset (populate via symlink or copy)
 │   └── raw/google_2022_sycamore/
 │       ├── surface_code_bX_d3_r01_center_3_5/
 │       ├── surface_code_bX_d3_r05_center_3_5/
@@ -70,120 +64,104 @@ big_teacher_training/
 │       ├── surface_code_bX_d3_r17_center_3_5/
 │       ├── surface_code_bX_d3_r21_center_3_5/
 │       └── surface_code_bX_d3_r25_center_3_5/
-└── artifacts/                             (training outputs land here)
-    └── unified/
-        ├── big_teacher/                   ← Step 1 outputs
-        │   ├── best_pretrain.pt
-        │   ├── best_finetune.pt           ← used as teacher in Step 2
-        │   ├── last_finetune.pt
-        │   └── report.json
-        └── v2_bigdistill/                 ← Step 2 outputs
-            ├── best_pretrain.pt
-            ├── best_finetune.pt
-            ├── last_finetune.pt
-            └── report.json
+├── artifacts/                             ← training outputs
+│   └── unified/
+│       ├── big_teacher/                   (Step 1: BigTeacher checkpoints)
+│       └── v2_bigdistill/                 (Step 2: Distilled student checkpoints)
+└── reference/                             (reference models, optional)
+    └── v1_teacher/best_finetune.pt
 ```
 
 ---
 
 ## Data Setup
 
-The Sycamore dataset is available at a shared location. You have two options to populate the `data/raw/google_2022_sycamore/` directory:
+The Sycamore dataset must be placed at `data/raw/google_2022_sycamore/`. You can either symlink from a shared location or copy locally.
 
-### Option 1: Create a symbolic link (recommended, saves disk space)
+### If you have access to a shared data location:
 
 ```bash
-cd big_teacher_training
-ln -s /projects/standard/csci5527/shared/qubit/data/google_2022_sycamore data/raw/google_2022_sycamore
+# Replace <DATA_PATH> with your actual data path
+ln -s <DATA_PATH>/google_2022_sycamore data/raw/google_2022_sycamore
 ```
 
-This creates a symlink without copying data. All training scripts will read from the shared location transparently.
-
-### Option 2: Copy the data locally (if you need local isolation)
+### Or copy data locally:
 
 ```bash
-cd big_teacher_training
-cp -r /projects/standard/csci5527/shared/qubit/data/google_2022_sycamore data/raw/
+# Replace <DATA_PATH> with your actual data path
+cp -r <DATA_PATH>/google_2022_sycamore data/raw/
 ```
 
-This copies ~16 MB of data into your local directory. Useful if you want to avoid shared-filesystem latency or need guaranteed local access.
-
-### Verify the setup
-
-After either option, verify the data is accessible:
+### Verify the setup:
 
 ```bash
-ls -l data/raw/google_2022_sycamore/
-# Should list: surface_code_bX_d3_r{01,05,09,13,17,21,25}_center_3_5/
+ls data/raw/google_2022_sycamore/ | wc -l
+# Should print 7 (seven code distance 3 folders with varying rounds)
 
 ls data/raw/google_2022_sycamore/surface_code_bX_d3_r05_center_3_5/ | head -5
-# Should show: circuit_detector_error_model.dem, circuit_ideal.stim, etc.
+# Should show detector error models, circuits, and measurement files
 ```
 
 ---
 
-## How to run
+## How to Run
 
 ### Setup
 
 ```bash
-cd big_teacher_training
 pip install -r requirements.txt
 
-# Set up data (choose one)
-# Option 1: Symlink to shared data (recommended)
-ln -s /projects/standard/csci5527/shared/qubit/data/google_2022_sycamore data/raw/google_2022_sycamore
-
-# Option 2: Copy data locally
-# cp -r /projects/standard/csci5527/shared/qubit/data/google_2022_sycamore data/raw/
-
-# Verify data is accessible
-ls data/raw/google_2022_sycamore/ | wc -l  # should print 7 (seven folders)
+# Set up data (see Data Setup section above)
+ln -s <DATA_PATH>/google_2022_sycamore data/raw/google_2022_sycamore
 ```
 
-### Step 1: train BigTeacher (FP32, ~129k params)
+### Step 1: Train BigTeacher (FP32, ~129k params)
 
 ```bash
-bash launcher/01_queue_big_teacher_pipeline.sh
+python src/pretrain_finetune_multifolder.py \
+  --folders surface_code_bX_d3_r01_center_3_5 surface_code_bX_d3_r05_center_3_5 \
+            surface_code_bX_d3_r09_center_3_5 surface_code_bX_d3_r13_center_3_5 \
+            surface_code_bX_d3_r17_center_3_5 surface_code_bX_d3_r21_center_3_5 \
+            surface_code_bX_d3_r25_center_3_5 \
+  --d-model 64 --n-layers 2 --n-heads 8 \
+  --qat-bits 0 \
+  --pretrain-batch-size 384 --finetune-batch-size 192 \
+  --pretrain-lr 1e-3 --finetune-lr 2e-4 \
+  --run-name big_teacher
 ```
 
-- Architecture: `RecurrentSyndromeDecoderUnifiedV2(d_model=64, n_layers=2, n_heads=8)`
-- Precision: **FP32** (`--no-qat`, no quantization)
-- Pretrain: 16 epochs × 14M sim shots, batch 384, lr 1e-3
-- Finetune: 25 epochs × 280k real shots, batch 192, lr 2e-4
-- **Runtime: ~14-16 hours on RTX 4050** (each pretrain epoch ~50 min)
-- **Gate 1**: mean test LER ≤ 0.255 to proceed to Step 2
+**Expected:** mean test LER ≈ 0.249–0.255 (FP32, no quantization)  
+**Runtime:** ~14–16 hours on RTX 4050  
+**Output:** `artifacts/unified/big_teacher/best_finetune.pt`
 
-After Step 1 finishes, `artifacts/unified/big_teacher/report.json` contains
-the per-folder LER comparison vs MWPM. The launcher prints a gate verdict at
-the end (PASS / MARGINAL / FAIL).
+### Step 2: Distill BigTeacher → V2 INT4 (21k params)
 
-### Step 2: distill BigTeacher → V2 INT4 (21k params)
-
-Only run after Step 1 PASSes Gate 1.
+Run only after Step 1 completes successfully.
 
 ```bash
-bash launcher/02_queue_v2_bigdistill_pipeline.sh
+python src/pretrain_finetune_multifolder.py \
+  --folders surface_code_bX_d3_r01_center_3_5 surface_code_bX_d3_r05_center_3_5 \
+            surface_code_bX_d3_r09_center_3_5 surface_code_bX_d3_r13_center_3_5 \
+            surface_code_bX_d3_r17_center_3_5 surface_code_bX_d3_r21_center_3_5 \
+            surface_code_bX_d3_r25_center_3_5 \
+  --d-model 32 --n-layers 1 --n-heads 4 \
+  --qat-bits 4 \
+  --teacher-path artifacts/unified/big_teacher/best_finetune.pt \
+  --distill-alpha 0.4 --distill-beta 0.6 --distill-temp 3.0 \
+  --pretrain-batch-size 256 --finetune-batch-size 256 \
+  --pretrain-lr 1e-3 --finetune-lr 2e-4 \
+  --run-name v2_bigdistill
 ```
 
-- Student: `RecurrentSyndromeDecoderUnifiedV2(d_model=32, n_layers=1, n_heads=4)` + INT4 QAT
-- Teacher: BigTeacher checkpoint from Step 1 (auto-loaded, hyperparameters
-  read from teacher's manifest)
-- Loss: 0.4 × BCE(student, truth) + 0.6 × BCE(student/T, σ(teacher/T)) at T=3.0
-- Same pretrain + finetune protocol as V2
-- **Runtime: ~7-9 hours on RTX 4050** (teacher forward pass adds ~30%)
-- **Gate 2**: V2-BigDistill mean test LER ≤ V2(no_distill) − 0.3 pp = 0.2666
-
-The Step 2 launcher will refuse to run if Step 1 hasn't produced
-`artifacts/unified/big_teacher/best_finetune.pt`.
+**Expected:** mean test LER ≈ 0.260–0.265 (INT4 quantized)  
+**Runtime:** ~7–9 hours on RTX 4050  
+**Output:** `artifacts/unified/v2_bigdistill/best_finetune.pt`
 
 ---
 
 ## Hardware requirements
 
-Same as V2: RTX-class NVIDIA GPU with ≥ 4 GB VRAM, 16 GB system RAM. We
-ship slightly smaller batch sizes for Step 1 (BigTeacher is 6× larger so it
-takes more activation memory).
+RTX-class NVIDIA GPU with ≥ 4 GB VRAM, 16 GB system RAM. 
 
 If you run out of VRAM during Step 1:
 - Drop `--pretrain-batch-size 384` to 256 or 192
@@ -196,8 +174,6 @@ If you run out of VRAM during Step 1:
 Step 1 log:
 ```bash
 tail -f artifacts/big_teacher_pipeline.log
-# or in PowerShell:
-Get-Content -Path artifacts\big_teacher_pipeline.log -Wait -Tail 10
 ```
 
 Step 2 log:
@@ -213,66 +189,109 @@ Per-epoch results format (matches V2 logs):
 
 ---
 
-## Inference and Evaluation
+## Inference on Test Data
 
-After training completes, use the trained checkpoints for inference or evaluation on test data.
+After training completes, run inference on test data using the trained checkpoints.
 
-### Loading a trained model
+### Example: Run inference on first 100 test shots
+
+Save this to `inference.py`:
 
 ```python
 import torch
-from code.train_unconditioned import RecurrentSyndromeDecoderUnifiedV2
+from src.train_unconditioned import (
+    RecurrentSyndromeDecoderUnifiedV2, load_folder, deterministic_split,
+    build_detector_features, build_slice_layout
+)
+from pathlib import Path
+import numpy as np
 
 # Load BigTeacher (FP32, 129k params)
 teacher_ckpt = torch.load("artifacts/unified/big_teacher/best_finetune.pt")
 teacher = RecurrentSyndromeDecoderUnifiedV2(
-    d_model=64, n_layers=2, n_heads=8, qat_bits=None
+    d_model=64, n_layers=2, n_heads=8
 )
-teacher.load_state_dict(teacher_ckpt["model_state_dict"])
+teacher.load_state_dict(teacher_ckpt["state_dict"])
 teacher.eval()
 
 # Load V2-BigDistill (INT4, 21k params)
 student_ckpt = torch.load("artifacts/unified/v2_bigdistill/best_finetune.pt")
 student = RecurrentSyndromeDecoderUnifiedV2(
-    d_model=32, n_layers=1, n_heads=4, qat_bits=4
+    d_model=32, n_layers=1, n_heads=4
 )
-student.load_state_dict(student_ckpt["model_state_dict"])
+student.load_state_dict(student_ckpt["state_dict"])
 student.eval()
-```
 
-### Inference on detector measurements
+# Load test data from sample folder
+data = load_folder(Path("data/raw/google_2022_sycamore/surface_code_bX_d3_r05_center_3_5"))
 
-```python
-# detector_batch: shape (batch_size, num_detectors)
-# Each row is a syndrome (binary detector measurements)
+# Build detector features and slice layout from coordinates
+coord_features = build_detector_features(data["det_coords"])
+slice_layout = build_slice_layout(data["det_coords"])
+
+# Convert slice_layout to slice_gather and slice_mask
+n_slices, max_size = slice_layout.shape
+slice_gather = torch.from_numpy(slice_layout).long()
+slice_mask = torch.from_numpy((slice_layout >= 0).astype(np.float32))
+coord_feats = torch.from_numpy(coord_features).float()
+
+# Get test data (first 100 test shots)
+_, _, test_idx = deterministic_split(data["dets"].shape[0], seed=0)
+detector_batch = torch.from_numpy(data["dets"][test_idx[:100]]).long()
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+teacher = teacher.to(device)
+student = student.to(device)
+slice_gather = slice_gather.to(device)
+slice_mask = slice_mask.to(device)
+coord_feats = coord_feats.to(device)
+
 with torch.no_grad():
-    logits = teacher(detector_batch.to(device))  # shape (batch_size, 1)
-    predictions = (torch.sigmoid(logits) > 0.5).int()  # binary predictions
-    probabilities = torch.sigmoid(logits)  # prediction confidence [0, 1]
+    teacher_logits = teacher(detector_batch.to(device), slice_gather, slice_mask, coord_feats)
+    teacher_predictions = (torch.sigmoid(teacher_logits) > 0.5).int()
+    teacher_probabilities = torch.sigmoid(teacher_logits)
+    
+    student_logits = student(detector_batch.to(device), slice_gather, slice_mask, coord_feats)
+    student_predictions = (torch.sigmoid(student_logits) > 0.5).int()
+    student_probabilities = torch.sigmoid(student_logits)
+
+print("\n" + "="*60)
+print("INFERENCE RESULTS")
+print("="*60)
+print(f"BigTeacher (129k FP32 params):")
+print(f"  Predictions: {teacher_predictions.cpu().numpy()[:10]}")
+print(f"  Probabilities: {teacher_probabilities.cpu().numpy()[:10]}")
+print(f"\nV2-BigDistill (21k INT4 params):")
+print(f"  Predictions: {student_predictions.cpu().numpy()[:10]}")
+print(f"  Probabilities: {student_probabilities.cpu().numpy()[:10]}")
+print(f"\nAgreement rate: {(teacher_predictions == student_predictions).float().mean():.1%}")
+print("="*60)
 ```
 
-### Evaluate on a held-out test folder
+Run it with:
 
 ```bash
-python code/reproduce_baselines.py \
-  --folder surface_code_bX_d3_r05_center_3_5 \
-  --model-path artifacts/unified/v2_bigdistill/best_finetune.pt \
-  --model-arch v2-int4
+python inference.py
 ```
 
-This computes:
-- **Logical Error Rate (LER)**: fraction of shots where prediction ≠ ground truth
-- **Confidence intervals**: 95% Wilson binomial confidence intervals
-- **Per-decoder comparison**: V2-BigDistill vs. PyMatching MWPM, Belief Matching, etc.
+### Compare classical baselines
 
-Output saved to `artifacts/v2_bigdistill_eval_<folder>.json`.
+To compare PyMatching MWPM, belief matching, and tensor-network baseline predictions:
+
+```bash
+python src/reproduce_baselines.py \
+  --folder surface_code_bX_d3_r05_center_3_5 \
+  --skip-rerun
+```
+
+**Note:** This script compares **classical baseline predictions only** (PyMatching, Belief Matching, Tensor Network). For neural model evaluation, use the `inference.py` script above.
 
 ### Export INT4 model for deployment
 
-To pack the INT4 model into a deployable format (weights, scales, biases):
+To pack the distilled INT4 model into a deployable format (weights, scales, biases):
 
 ```bash
-python code/export_qat_int4.py \
+python src/export_qat_int4.py \
   --checkpoint artifacts/unified/v2_bigdistill/best_finetune.pt \
   --output artifacts/v2_bigdistill_deployed
 ```
@@ -283,7 +302,7 @@ This creates:
 - `scales.npy`: per-layer quantization scales
 - `biases.npy`: per-layer biases (FP32)
 
-The manifest and binaries can be loaded on resource-constrained hardware (FPGA, ASIC) for real-time inference in the quantum control loop.
+The manifest and binaries can be loaded on resource-constrained hardware (FPGA, ASIC) for real-time inference.
 
 ---
 
@@ -293,43 +312,24 @@ The manifest and binaries can be loaded on resource-constrained hardware (FPGA, 
 Day 1: Step 1 starts
   Hour 0-13: 16 pretrain epochs (BigTeacher, ~50 min/epoch)
   Hour 13-14: 25 finetune epochs (BigTeacher, ~3 min/epoch)
-  Hour 14-15: BigTeacher test eval, Gate 1 verdict
+  Hour 14-15: BigTeacher test eval
 
-Day 2: Step 2 starts (assumes Gate 1 PASS)
+Day 2: Step 2 starts (assumes Step 1 completes)
   Hour 0-7: 16 pretrain epochs (V2 student, ~25 min/epoch with teacher)
   Hour 7-8: 25 finetune epochs (V2 student)
-  Hour 8-9: V2-BigDistill test eval, Gate 2 verdict
+  Hour 8-9: V2-BigDistill test eval
 ```
 
-**Total: ~22-24 hours** if Step 1 passes Gate 1 and you launch Step 2
-immediately. Each step is independent — you can pause between them.
+**Total: ~22-24 hours** if Step 1 completes successfully and you launch Step 2 immediately. Each step is independent — you can pause between them.
 
 ---
 
 ## Outcome scenarios
 
-| Step 1 verdict | Step 2 verdict | What to do |
+| Step 1 result | Step 2 result | What to do |
 |---|---|---|
-| Gate 1 PASS strong (≤ 0.250) | Gate 2 PASS (V2-BigDistill ≤ 0.2666) | **Best case.** Ship V2-BigDistill as new headline. |
-| Gate 1 PASS strong | Gate 2 marginal/tie | Distillation didn't add signal. Keep V2(no_distill). |
-| Gate 1 PASS strong | Gate 2 FAIL (regression) | V3.2-style mismatch failure. Keep V2. |
-| Gate 1 marginal (0.250-0.255) | (any) | Still try Step 2; less expected gain. |
-| Gate 1 FAIL (> 0.255) | — | BigTeacher too small / didn't converge. Re-tune or grow. |
+| LER ≤ 0.250 | LER ≤ 0.2666 | **Success.** Ship V2-BigDistill. |
+| LER ≤ 0.255 | LER ≤ 0.2666 | Success, but marginal teacher performance. |
+| LER ≤ 0.255 | LER > 0.2666 | Distillation didn't improve. Use V2 as-is. |
+| LER > 0.255 | — | BigTeacher underperformed. Re-tune or increase capacity. |
 
----
-
-## NOT to do
-
-- Don't run both launchers in parallel — Step 2 depends on Step 1's checkpoint.
-- Don't change the V2 student architecture during Step 2 (`--d-model 32 --n-layers 1 --n-heads 4 --qat-bits 4`) — that's the deployable target we're optimizing for.
-- Don't claim "V2-BigDistill beats MWPM" until Gate 2 PASSes on the held-out test set.
-
----
-
-## Status
-
-**SETUP ONLY.** No training has been launched yet. Run
-`launcher/01_queue_big_teacher_pipeline.sh` to start Step 1 when ready.
-
-See `REPORT.md` for the detailed rationale, parameter scaling analysis, and
-expected outcomes.
