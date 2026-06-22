@@ -9,10 +9,10 @@ Flat detector models (fixed n_detectors at construction):
   DetectorGCN          – GCN over the DEM-induced detector graph
 
 Recurrent models (variable rounds; single weight set across folders):
-  RecurrentSyndromeDecoder          – per-folder slice_layout baked in as buffers
-  RecurrentSyndromeDecoderUnified   – layout passed at forward() time (V1)
-  RecurrentSyndromeDecoderUnifiedV2 – QAT-friendly (all weights in nn.Linear)
-  RecurrentSyndromeDecoderUnifiedV3 – V2 with halved widths (d_model=16)
+  RecurrentSyndromeDecoder  – per-folder slice_layout baked in as buffers
+  RSDUnified                – multi-folder, FP32 (layout passed at forward())
+  RSDUnifiedQAT             – multi-folder, QAT-friendly (all weights in nn.Linear)
+  RSDUnifiedQATSmall        – RSDUnifiedQAT with halved widths (d_model=16)
 
 QAT helpers:
   QATLinear, QATGRUCell, QATMultiheadAttention, QATTransformerEncoderLayer
@@ -31,6 +31,10 @@ from qubit.models.gcn import DetectorGCN
 from qubit.models.mlp import DetectorMLP
 from qubit.models.rsd import (
     RecurrentSyndromeDecoder,
+    RSDUnified,
+    RSDUnifiedQAT,
+    RSDUnifiedQATSmall,
+    # backward-compatible aliases
     RecurrentSyndromeDecoderUnified,
     RecurrentSyndromeDecoderUnifiedV2,
     RecurrentSyndromeDecoderUnifiedV3,
@@ -47,7 +51,7 @@ __all__ = [
     "DetectorGCN",
     "DetectorMLP",
     "RecurrentSyndromeDecoder",
-    "RecurrentSyndromeDecoderUnified",
-    "RecurrentSyndromeDecoderUnifiedV2",
-    "RecurrentSyndromeDecoderUnifiedV3",
+    "RSDUnified",
+    "RSDUnifiedQAT",
+    "RSDUnifiedQATSmall",
 ]

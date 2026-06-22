@@ -2,10 +2,10 @@
 
 Hierarchy
 ---------
-RecurrentSyndromeDecoder          – single-folder; slice_layout baked in as buffers
-RecurrentSyndromeDecoderUnified   – multi-folder V1; layout passed at forward()
-RecurrentSyndromeDecoderUnifiedV2 – QAT-friendly (all weights in nn.Linear); 21k params
-RecurrentSyndromeDecoderUnifiedV3 – V2 with d_model=16 (smaller, ~5k params)
+RecurrentSyndromeDecoder  – single-folder; slice_layout baked in as buffers
+RSDUnified                – multi-folder; layout passed at forward(); FP32
+RSDUnifiedQAT             – QAT-friendly (all weights in nn.Linear); 21k INT4 params
+RSDUnifiedQATSmall        – RSDUnifiedQAT with d_model=16 (~5k params)
 
 Architecture (per round)
 ------------------------
@@ -115,8 +115,8 @@ class RecurrentSyndromeDecoder(nn.Module):
 # Multi-folder V1 (layout passed at forward time; uses nn.GRUCell)
 # ---------------------------------------------------------------------------
 
-class RecurrentSyndromeDecoderUnified(nn.Module):
-    """Round-agnostic / multi-folder RSD (V1).
+class RSDUnified(nn.Module):
+    """Multi-folder RSD, FP32 (uses nn.GRUCell / nn.TransformerEncoder).
 
     Layout tensors (slice_gather, slice_mask, coord_feats) are passed at
     every forward() call so the same weight set handles all folders.
@@ -206,12 +206,13 @@ class RecurrentSyndromeDecoderUnified(nn.Module):
 # Multi-folder V2: QAT-friendly (all weights in nn.Linear)
 # ---------------------------------------------------------------------------
 
-class RecurrentSyndromeDecoderUnifiedV2(nn.Module):
-    """V2: identical architecture to V1 but every weight is in an nn.Linear.
+class RSDUnifiedQAT(nn.Module):
+    """Multi-folder RSD, QAT-friendly: every weight is in an nn.Linear.
 
-    replace_linear_with_qat() then converts ALL weight matmuls to INT-N in
-    a single call (including the GRU's input and hidden projections and all
-    Q/K/V/out attention projections).
+    replace_linear_with_qat() converts ALL weight matmuls to INT-N in a
+    single call — GRU input/hidden projections and all Q/K/V/out attention
+    projections are covered because they live in QATGRUCell and
+    QATMultiheadAttention (both use nn.Linear internally).
 
     Default configuration (21k INT4 params):
       d_model=32, n_layers=1, n_heads=4
@@ -305,8 +306,8 @@ class RecurrentSyndromeDecoderUnifiedV2(nn.Module):
 # Multi-folder V3: V2 with halved widths (d_model=16 default)
 # ---------------------------------------------------------------------------
 
-class RecurrentSyndromeDecoderUnifiedV3(RecurrentSyndromeDecoderUnifiedV2):
-    """V3 = V2 with d_model=16 (≈3.5× fewer params, ≈3.8× fewer MACs/cycle).
+class RSDUnifiedQATSmall(RSDUnifiedQAT):
+    """RSDUnifiedQAT with halved widths: d_model=16, ff=64 (≈3.5× fewer params).
 
     Defaults are tuned for d=3 surface code (4 X-stabilisers per cycle).
     """
@@ -326,3 +327,11 @@ class RecurrentSyndromeDecoderUnifiedV3(RecurrentSyndromeDecoderUnifiedV2):
             dropout=dropout, max_r=max_r,
             max_slice_size=max_slice_size, coord_dim=coord_dim,
         )
+
+
+# ---------------------------------------------------------------------------
+# Backward-compatible aliases (old V-number names still work)
+# ---------------------------------------------------------------------------
+RecurrentSyndromeDecoderUnified = RSDUnified
+RecurrentSyndromeDecoderUnifiedV2 = RSDUnifiedQAT
+RecurrentSyndromeDecoderUnifiedV3 = RSDUnifiedQATSmall
